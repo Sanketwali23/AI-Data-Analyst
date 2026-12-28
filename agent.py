@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from typing import Any
 
 from dotenv import load_dotenv
@@ -9,7 +8,7 @@ from google import genai
 from google.genai import types
 
 from style import show_answer, start_thinking, stop_thinking
-from tools import TOOLS, run_query
+from tools import TOOLS, get_schema, run_query
 
 load_dotenv()
 
@@ -21,25 +20,22 @@ if not API_KEY:
 
 client = genai.Client(api_key=API_KEY)
 
-# Keep the model configurable because model availability can change.
-MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 MAX_AGENT_TURNS = 8
 
 SYSTEM_PROMPT = """You are a professional data analyst for an online store.
 You answer questions using the store's SQLite database.
 
 Rules:
-- Inspect the database schema before writing analytical SQL.
-- Use run_query only to execute read-only SELECT queries.
-- If a query fails, explain the database error to yourself, correct the query,
-  and retry within the tool-call limit.
-- Revenue and spending exclude cancelled and returned orders unless requested.
+- Always call get_schema before writing SQL in a new conversation.
+- Use run_query only to execute read-only SELECT or CTE queries.
+- If a query fails, use the error to correct it and retry within the tool-call limit.
+- Revenue and spending exclude cancelled and returned orders unless requested otherwise.
 - Never invent figures. Every numerical claim must be supported by query results.
 - Use previous conversation messages to understand follow-up questions.
 - Perform calculations in SQL.
 - Give the direct answer first, in concise natural language.
 - Do not display SQL, tool arguments, Python objects, or raw database output.
-- Do not claim schema-inspection capability unless the schema tool is available.
 """
 
 GEMINI_TOOLS = TOOLS
@@ -54,8 +50,23 @@ def _extract_function_calls(model_content: Any) -> list[Any]:
     ]
 
 
+def _execute_tool(function_call: Any) -> str:
+    """Dispatch a supported Gemini tool call and return its text result."""
+    if function_call.name == "get_schema":
+        return get_schema()
+
+    if function_call.name == "run_query":
+        args = function_call.args or {}
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip():
+            return "Error: provide one non-empty SQL query."
+        return run_query(query)
+
+    return f"Error: unsupported tool '{function_call.name}'."
+
+
 def run_agent(messages: list[Any]) -> None:
-    """Run a bounded Gemini conversation turn, executing supported SQL calls."""
+    """Run a bounded Gemini conversation turn and execute supported SQL calls."""
     for _ in range(MAX_AGENT_TURNS):
         start_thinking()
         try:
@@ -94,22 +105,7 @@ def run_agent(messages: list[Any]) -> None:
 
         tool_results = []
         for function_call in function_calls:
-            if function_call.name != "run_query":
-                tool_results.append(
-                    types.Part.from_function_response(
-                        name=function_call.name,
-                        response={"error": "Unsupported tool."},
-                    )
-                )
-                continue
-
-            args = dict(function_call.args or {})
-            query = args.get("query")
-            if not isinstance(query, str) or not query.strip():
-                result = "Error: provide one non-empty SQL query."
-            else:
-                result = run_query(query)
-
+            result = _execute_tool(function_call)
             tool_results.append(
                 types.Part.from_function_response(
                     name=function_call.name,
