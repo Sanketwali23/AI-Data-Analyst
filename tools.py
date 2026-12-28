@@ -130,7 +130,9 @@ def run_query(query: str) -> str:
         if "not authorized" in message.lower():
             return "Error: the query attempted an operation that is not permitted."
         return f"SQL error: {message}"
-    except (sqlite3.Error, OSError) as exc:
+    except sqlite3.Error as exc:
+        return f"SQL error: {exc}"
+    except OSError as exc:
         return f"Database error: {exc}"
     finally:
         if connection is not None:
@@ -178,7 +180,13 @@ TOOLS = [
                 ),
                 parameters={
                     "type": "OBJECT",
-                    "properties": {},
+                    "properties": {
+                        "scope": {
+                            "type": "STRING",
+                            "description": "Use all to return all application tables.",
+                            "enum": ["all"],
+                        }
+                    },
                 },
             ),
             types.FunctionDeclaration(
