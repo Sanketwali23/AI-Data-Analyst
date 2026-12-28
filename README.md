@@ -20,9 +20,9 @@ User question
     v
 Gemini AI agent (agent.py)
     |
-    | function call: run_query
+    | function call: get_schema / run_query
     v
-SQL execution tool (tools.py)
+Schema inspection + SQL execution (tools.py)
     |
     v
 SQLite database (store.db)
@@ -49,6 +49,11 @@ AI-Data-Analyst/
 ├── style.py          # Terminal formatting with Rich
 ├── requirements.txt  # Python dependencies
 ├── .env.example      # Environment variable template
+├── tests/
+│   └── test_tools.py # Read-only query and schema tests
+├── .github/
+│   └── workflows/
+│       └── tests.yml # GitHub Actions test workflow
 └── README.md
 ```
 
@@ -85,13 +90,14 @@ pip install -r requirements.txt
 
 ### 4. Configure Gemini
 
-Create a `.env` file in the project root and add your API key:
+Copy `.env.example` to `.env` and add your API key:
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
-Never commit your real API key.
+The model and database path are configurable. Never commit your real API key.
 
 ### 5. Create the sample database
 
@@ -135,21 +141,20 @@ GitHub Actions runs this test suite on pushes and pull requests targeting `main`
 
 ## Current limitations
 
-- SQLite only; SQL Server support is not implemented.
+- SQLite only; Microsoft SQL Server support is not implemented.
 - Terminal interface only; no Streamlit UI is currently included.
 - The sample dataset is synthetic and generated locally.
 - Query results are capped at 50 rows.
-- SQL safety currently uses a basic `SELECT` prefix check plus SQLite read-only connection mode. This is a prototype safeguard, not a complete SQL validation layer.
-- No automated test suite or deployment configuration is currently included.
+- SQL execution allows a single `SELECT` or read-only CTE and uses SQLite read-only mode plus an SQLite authorizer. This is defense in depth for a local prototype, not a substitute for production database permissions or a full SQL parser.
+- The automated tests cover the local database tools; they do not perform live Gemini API integration tests.
+- No deployment configuration is included.
 
 ## Planned improvements
 
-- Add robust SQL statement validation and database-level least-privilege controls.
-- Add bounded agent iterations, retries, and clearer error handling.
-- Improve schema discovery and analytical result formatting.
-- Add Microsoft SQL Server connectivity.
+- Add Microsoft SQL Server connectivity with a dedicated least-privilege database account.
 - Build an interactive dashboard with charts and KPI summaries.
-- Add automated tests and deployment instructions.
+- Add live Gemini integration tests and a curated text-to-SQL evaluation set.
+- Add deployment instructions and operational monitoring.
 
 ## Author
 
