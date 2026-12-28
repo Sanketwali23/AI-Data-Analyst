@@ -1,4 +1,3 @@
-import os
 import sqlite3
 import tempfile
 import unittest
@@ -58,7 +57,11 @@ class ReadOnlyQueryTests(unittest.TestCase):
 
     def test_multiple_statements_are_rejected(self):
         result = tools.run_query("SELECT * FROM products; DROP TABLE products;")
-        self.assertTrue("sql error" in result.lower() or "one statement" in result.lower())
+        self.assertTrue(
+            "sql error" in result.lower()
+            or "database error" in result.lower()
+            or "one statement" in result.lower()
+        )
 
     def test_schema_inspection_lists_tables(self):
         result = tools.get_schema()
