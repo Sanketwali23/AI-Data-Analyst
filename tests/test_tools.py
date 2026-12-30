@@ -1,77 +1,55 @@
-import sqlite3
-import tempfile
 import unittest
-from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import tools
 
 
-class ReadOnlyQueryTests(unittest.TestCase):
-    def setUp(self):
-        self.temp_dir = tempfile.TemporaryDirectory()
-        self.database_path = Path(self.temp_dir.name) / "test_store.db"
-        self.original_db_file = tools.DB_FILE
-        tools.DB_FILE = self.database_path
-
-        connection = sqlite3.connect(self.database_path)
-        connection.executescript(
-            """
-            CREATE TABLE products (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                price INTEGER NOT NULL
-            );
-            INSERT INTO products (name, price)
-            VALUES ('Keyboard', 1000), ('Mouse', 500);
-            """
-        )
-        connection.commit()
-        connection.close()
-
-    def tearDown(self):
-        tools.DB_FILE = self.original_db_file
-        self.temp_dir.cleanup()
-
-    def test_select_returns_column_names_and_rows(self):
-        result = tools.run_query("SELECT name, price FROM products ORDER BY price DESC")
-        self.assertIn("Columns: name | price", result)
-        self.assertIn("Keyboard | 1000", result)
-        self.assertIn("Mouse | 500", result)
+class QueryValidationTests(unittest.TestCase):
+    def test_select_is_allowed(self):
+        self.assertIsNone(tools._validate_read_only_query("SELECT TOP 5 * FROM dbo.orders"))
 
     def test_cte_select_is_allowed(self):
-        result = tools.run_query(
-            "WITH cheap_products AS (SELECT name FROM products WHERE price < 800) "
-            "SELECT name FROM cheap_products"
-        )
-        self.assertIn("Mouse", result)
+        query = "WITH recent AS (SELECT * FROM dbo.orders) SELECT TOP 10 * FROM recent"
+        self.assertIsNone(tools._validate_read_only_query(query))
 
-    def test_update_is_rejected(self):
-        result = tools.run_query("UPDATE products SET price = 0")
-        self.assertIn("only SELECT queries", result)
+    def test_empty_query_is_rejected(self):
+        self.assertIn("Empty", tools._validate_read_only_query(" "))
 
-    def test_delete_inside_cte_is_blocked(self):
-        result = tools.run_query(
-            "WITH removed AS (DELETE FROM products RETURNING id) SELECT * FROM removed"
-        )
-        self.assertTrue("not permitted" in result.lower() or "sql error" in result.lower())
+    def test_insert_is_rejected(self):
+        result = tools._validate_read_only_query("INSERT INTO dbo.orders DEFAULT VALUES")
+        self.assertIn("Only read-only", result)
 
     def test_multiple_statements_are_rejected(self):
-        result = tools.run_query("SELECT * FROM products; DROP TABLE products;")
-        self.assertTrue(
-            "sql error" in result.lower()
-            or "database error" in result.lower()
-            or "one statement" in result.lower()
-        )
+        result = tools._validate_read_only_query("SELECT 1; DROP TABLE dbo.orders;")
+        self.assertIn("Exactly one", result)
 
-    def test_schema_inspection_lists_tables(self):
-        result = tools.get_schema()
-        self.assertIn("Table: products", result)
-        self.assertIn("price INTEGER NOT NULL", result)
+    def test_select_into_is_rejected(self):
+        result = tools._validate_read_only_query("SELECT * INTO dbo.copy_orders FROM dbo.orders")
+        self.assertIn("SELECT INTO", result)
 
-    def test_nonexistent_database_returns_clear_error(self):
-        tools.DB_FILE = Path(self.temp_dir.name) / "missing.db"
-        result = tools.run_query("SELECT 1")
-        self.assertIn("Database not found", result)
+    def test_oversized_query_is_rejected(self):
+        result = tools._validate_read_only_query("SELECT 1 -- " + "x" * tools.MAX_QUERY_LENGTH)
+        self.assertIn("character limit", result)
+
+
+class QueryExecutionTests(unittest.TestCase):
+    @patch("tools.get_engine")
+    def test_query_returns_rows(self, get_engine):
+        connection = MagicMock()
+        result = MagicMock()
+        result.returns_rows = True
+        result.mappings.return_value.fetchmany.return_value = [{"order_count": 3}]
+        get_engine.return_value.connect.return_value.__enter__.return_value = connection
+        connection.execute.return_value = result
+
+        output = tools.run_query("SELECT COUNT(*) AS order_count FROM dbo.orders")
+        self.assertIn("order_count", output)
+        self.assertIn("3", output)
+
+    @patch("tools.get_engine", side_effect=RuntimeError("connection unavailable"))
+    def test_connection_error_is_returned_cleanly(self, _get_engine):
+        output = tools.run_query("SELECT 1")
+        self.assertIn("SQL Server query error", output)
 
 
 if __name__ == "__main__":
